@@ -1505,24 +1505,40 @@ double reb_integrator_trace_post_ts_check(struct reb_simulation* const r){
     return new_close_encounter;
 }
 
+// Conversion between inertial coordinates and the coordinates the WH step is done in (DH or WB).
+static void reb_integrator_trace_inertial_to_internal(struct reb_simulation* r){
+    const struct reb_integrator_trace_state* const trace = r->integrator.state;
+    if (trace->coordinates == REB_INTEGRATOR_TRACE_COORDINATES_WIDEBINARY) reb_integrator_trace_inertial_to_wb(r);
+    else reb_integrator_trace_inertial_to_dh(r);
+}
+
+static void reb_integrator_trace_internal_to_inertial(struct reb_simulation* r){
+    const struct reb_integrator_trace_state* const trace = r->integrator.state;
+    if (trace->coordinates == REB_INTEGRATOR_TRACE_COORDINATES_WIDEBINARY) reb_integrator_trace_wb_to_inertial(r);
+    else reb_integrator_trace_dh_to_inertial(r);
+}
+
+// Takes one step. Particles are in inertial coordinates before and after.
 static void reb_integrator_trace_step_try(struct reb_simulation* const r){
     struct reb_integrator_trace_state* const trace = r->integrator.state;
     if (trace->current_C == 0 || trace->peri_mode == REB_INTEGRATOR_TRACE_PERIMODE_PARTIAL_BS){
+        // We only switch to internal coordinates if no pericenter approach.
+        reb_integrator_trace_inertial_to_internal(r);
         reb_integrator_trace_interaction_step(r, r->dt/2.);
         reb_integrator_trace_jump_step(r, r->dt/2.);
         reb_integrator_trace_kepler_step(r, r->dt);
         reb_integrator_trace_com_step(r,r->dt);
         reb_integrator_trace_jump_step(r, r->dt/2.);
         reb_integrator_trace_interaction_step(r, r->dt/2.);
+        reb_integrator_trace_internal_to_inertial(r);
     }else{
-        // Pericenter approach with one of the FULL prescriptions
+        // Pericenter approach with one of the FULL prescriptions.
+        // The whole system is integrated with BS/IAS15 in inertial coordinates.
         double t_needed = r->t + r->dt;
         const double old_dt = r->dt;
         const double old_t = r->t;
         r->gravity = REB_GRAVITY_BASIC;
         trace->mode = REB_INTEGRATOR_TRACE_MODE_FULL;
-        if (trace->coordinates == REB_INTEGRATOR_TRACE_COORDINATES_WIDEBINARY) reb_integrator_trace_wb_to_inertial(r);
-        else reb_integrator_trace_dh_to_inertial(r);
         switch (trace->peri_mode){
             case REB_INTEGRATOR_TRACE_PERIMODE_FULL_IAS15:
                 {
@@ -1592,9 +1608,6 @@ static void reb_integrator_trace_step_try(struct reb_simulation* const r){
         }
         r->t = old_t; // final time will be set later
         r->dt = old_dt;
-
-        if (trace->coordinates == REB_INTEGRATOR_TRACE_COORDINATES_WIDEBINARY) reb_integrator_trace_inertial_to_wb(r);
-        else reb_integrator_trace_inertial_to_dh(r);
     }
 }
 
@@ -1682,20 +1695,6 @@ void reb_integrator_trace_will_remove_particle(struct reb_simulation* r, size_t 
     }
 }
 
-// Conversion between inertial coordinates and the coordinates the step is done in (DH or WB).
-static void reb_integrator_trace_inertial_to_internal(struct reb_simulation* r){
-    const struct reb_integrator_trace_state* const trace = r->integrator.state;
-    if (trace->coordinates == REB_INTEGRATOR_TRACE_COORDINATES_WIDEBINARY) reb_integrator_trace_inertial_to_wb(r);
-    else reb_integrator_trace_inertial_to_dh(r);
-}
-
-static void reb_integrator_trace_internal_to_inertial(struct reb_simulation* r){
-    const struct reb_integrator_trace_state* const trace = r->integrator.state;
-    if (trace->coordinates == REB_INTEGRATOR_TRACE_COORDINATES_WIDEBINARY) reb_integrator_trace_wb_to_inertial(r);
-    else reb_integrator_trace_dh_to_inertial(r);
-}
-
-
 void reb_integrator_trace_step(struct reb_simulation* r, void* state){
     // Do memory management and consistency checks
     struct reb_integrator_trace_state* const trace = state;
@@ -1743,12 +1742,9 @@ void reb_integrator_trace_step(struct reb_simulation* r, void* state){
     // Check if there are any close encounters
     reb_integrator_trace_pre_ts_check(r);
 
-    // Attempt one step. 
-    // We now only switch to internal coordinates for the step itself
-    // All checks in inertial
-    reb_integrator_trace_inertial_to_internal(r);
+    // Attempt one step.
+    // Only the WH step itself is done in DH/WB coordinates (see step_try). All checks are done in inertial coordinates.
     reb_integrator_trace_step_try(r);
-    reb_integrator_trace_internal_to_inertial(r);
 
     // We always accept the step if a collision occurred as it is impossible to undo the collision.
     if (!trace->force_accept){
@@ -1759,13 +1755,9 @@ void reb_integrator_trace_step(struct reb_simulation* r, void* state){
             memcpy(r->particles, trace->particles_backup, N*sizeof(struct reb_particle));
 
             // Do step again
-            reb_integrator_trace_inertial_to_internal(r);
             reb_integrator_trace_step_try(r);
-            reb_integrator_trace_internal_to_inertial(r);
         }
     }
-    if (trace->coordinates == REB_INTEGRATOR_TRACE_COORDINATES_WIDEBINARY) reb_integrator_trace_wb_to_inertial(r);
-    else reb_integrator_trace_dh_to_inertial(r);
 
     r->t+=r->dt;
     r->dt_last_done = r->dt;

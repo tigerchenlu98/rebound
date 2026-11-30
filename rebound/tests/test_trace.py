@@ -213,7 +213,7 @@ class TestIntegratorTrace(unittest.TestCase):
         sim.add("outer solar system")
         for i in range(1,sim.N):
             sim.particles[i].m *=50.
-        sim_move_to_com()
+        sim.move_to_com()
 
         sim.integrator = "trace"
         P = sim.particles[1].P
